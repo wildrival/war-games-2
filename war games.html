@@ -1,0 +1,198 @@
+import os
+import random
+import time
+
+# --- Game Configuration ---
+MAP_WIDTH = 15
+MAP_HEIGHT = 10
+NUM_ENEMIES = 3
+PLAYER_MAX_HP = 100
+ENEMY_MAX_HP = 30
+
+class Entity:
+    def __init__(self, x, y, hp, symbol):
+        self.x = x
+        self.y = y
+        self.hp = hp
+        self.max_hp = hp
+        self.symbol = symbol
+
+class Game:
+    def __init__(self):
+        self.player = Entity(1, 1, PLAYER_MAX_HP, 'P')
+        self.enemies = []
+        self.obstacles = set()
+        self.log = ["Welcome to Code of War: Terminal Edition!", "Use WASD to move, IJKL to shoot."]
+        self.score = 0
+        self.generate_map()
+
+    def generate_map(self):
+        # Place random cover/obstacles
+        for _ in range(15):
+            ox = random.randint(1, MAP_WIDTH - 2)
+            oy = random.randint(1, MAP_HEIGHT - 2)
+            if (ox, oy) != (self.player.x, self.player.y):
+                self.obstacles.add((ox, oy))
+
+        # Spawn enemies away from player spawn
+        while len(self.enemies) < NUM_ENEMIES:
+            ex = random.randint(5, MAP_WIDTH - 2)
+            ey = random.randint(3, MAP_HEIGHT - 2)
+            if (ex, ey) not in self.obstacles and not any(e.x == ex and e.y == ey for e in self.enemies):
+                self.enemies.append(Entity(ex, ey, ENEMY_MAX_HP, 'E'))
+
+    def add_log(self, message):
+        self.log.append(message)
+        if len(self.log) > 5:
+            self.log.pop(0)
+
+    def draw(self):
+        # Clear screen (works on Windows/Linux/macOS)
+        os.system('cls' if os.name == 'nt' else 'clear')
+        
+        print(f"=== TERMINAL WARFARE === | Score: {self.score} | HP: {self.player.hp}/{self.player.max_hp}")
+        print("-" * (MAP_WIDTH + 2))
+
+        for y in range(MAP_HEIGHT):
+            row = "|"
+            for x in range(MAP_WIDTH):
+                if x == self.player.x and y == self.player.y:
+                    row += "\033[92mP\033[0m" # Green Player
+                elif any(e.x == x and e.y == y for e in self.enemies):
+                    row += "\033[91mE\033[0m" # Red Enemy
+                elif (x, y) in self.obstacles:
+                    row += "#"
+                elif x == 0 or x == MAP_WIDTH - 1 or y == 0 or y == MAP_HEIGHT - 1:
+                    row += "█" # Border
+                else:
+                    row += "."
+            row += "|"
+            print(row)
+            
+        print("-" * (MAP_WIDTH + 2))
+        print("\n--- COMBAT LOG ---")
+        for message in self.log:
+            print(message)
+        print("------------------")
+        print("Controls: [W/A/S/D] Move | [I/J/K/L] Shoot (Up/Left/Down/Right) | [Q] Quit")
+
+    def is_blocked(self, x, y):
+        if x <= 0 or x >= MAP_WIDTH - 1 or y <= 0 or y >= MAP_HEIGHT - 1:
+            return True
+        if (x, y) in self.obstacles:
+            return True
+        return False
+
+    def move_player(self, dx, dy):
+        nx, ny = self.player.x + dx, self.player.y + dy
+        if not self.is_blocked(nx, ny):
+            # Check if walking into an enemy
+            if not any(e.x == nx and e.y == ny for e in self.enemies):
+                self.player.x, self.player.y = nx, ny
+
+    def player_shoot(self, dx, dy):
+        self.add_log("You fired a shot!")
+        cx, cy = self.player.x + dx, self.player.y + dy
+        
+        # Raycast bullet until it hits wall, cover, or enemy
+        while 0 < cx < MAP_WIDTH - 1 and 0 < cy < MAP_HEIGHT - 1:
+            if (cx, cy) in self.obstacles:
+                self.add_log("Your bullet hit cover!")
+                return
+            
+            for enemy in self.enemies:
+                if enemy.x == cx and enemy.y == cy:
+                    damage = random.randint(10, 15)
+                    enemy.hp -= damage
+                    self.add_log(f"HIT! You dealt {damage} dmg to Enemy!")
+                    if enemy.hp <= 0:
+                        self.enemies.remove(enemy)
+                        self.score += 100
+                        self.add_log("Target neutralized! +100 Score")
+                    return
+            cx += dx
+            cy += dy
+        self.add_log("Missed!")
+
+    def enemy_turn(self):
+        for enemy in self.enemies:
+            # Check if enemy has line of sight to player
+            dx = self.player.x - enemy.x
+            dy = self.player.y - enemy.y
+            
+            # Simple straight-line shooting
+            if dx == 0 or dy == 0:
+                step_x = 0 if dx == 0 else (1 if dx > 0 else -1)
+                step_y = 0 if dy == 0 else (1 if dy > 0 else -1)
+                
+                # Raycast to see if cover is blocking the shot
+                cx, cy = enemy.x + step_x, enemy.y + step_y
+                hit_player = False
+                blocked = False
+                while 0 < cx < MAP_WIDTH - 1 and 0 < cy < MAP_HEIGHT - 1:
+                    if (cx, cy) in self.obstacles:
+                        blocked = True
+                        break
+                    if cx == self.player.x and cy == self.player.y:
+                        hit_player = True
+                        break
+                    cx += step_x
+                    cy += step_y
+                
+                if hit_player and not blocked:
+                    damage = random.randint(5, 10)
+                    self.player.hp -= damage
+                    self.add_log(f"Enemy shot you for {damage} dmg!")
+                    continue
+
+            # If not shooting, move toward the player
+            move_x = 1 if dx > 0 else (-1 if dx < 0 else 0)
+            move_y = 1 if dy > 0 else (-1 if dy < 0 else 0)
+            
+            # Decide to move horizontally or vertically randomly
+            if move_x != 0 and move_y != 0:
+                if random.choice([True, False]):
+                    move_y = 0
+                else:
+                    move_x = 0
+
+            nx, ny = enemy.x + move_x, enemy.y + move_y
+            if not self.is_blocked(nx, ny) and (nx, ny) != (self.player.x, self.player.y):
+                if not any(e.x == nx and e.y == ny for e in self.enemies):
+                    enemy.x, enemy.y = nx, ny
+
+    def run(self):
+        while self.player.hp > 0 and len(self.enemies) > 0:
+            self.draw()
+            action = input("Action: ").strip().lower()
+            
+            if action == 'q':
+                print("Exiting combat. Cowardice is not rewarded!")
+                return
+            
+            # Movement
+            if action == 'w': self.move_player(0, -1)
+            elif action == 's': self.move_player(0, 1)
+            elif action == 'a': self.move_player(-1, 0)
+            elif action == 'd': self.move_player(1, 0)
+            # Shooting
+            elif action == 'i': self.player_shoot(0, -1)
+            elif action == 'k': self.player_shoot(0, 1)
+            elif action == 'j': self.player_shoot(-1, 0)
+            elif action == 'l': self.player_shoot(1, 0)
+            else:
+                continue # Skip turn if key was invalid
+
+            # Enemies take action
+            self.enemy_turn()
+
+        # End Game Screen
+        self.draw()
+        if self.player.hp <= 0:
+            print("\n*** GAME OVER *** You fell in battle.")
+        else:
+            print(f"\n*** VICTORY *** All threats neutralized! Final Score: {self.score}")
+
+if __name__ == "__main__":
+    game = Game()
+    game.run()
